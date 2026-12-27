@@ -1141,7 +1141,11 @@ html, body { height: 100%; background: var(--bg); font-family: 'DM Sans', sans-s
         <span style="font-size:12px;color:var(--text3);">▾</span>
       </div>
       <div id="changelog-body" style="display:none;margin-top:12px;font-size:13px;color:var(--text2);line-height:1.7;">
-        <div style="font-weight:500;color:var(--text);margin-bottom:4px;">v1.95.2 — August 2026</div>
+        <div style="font-weight:500;color:var(--text);margin-bottom:4px;">v1.95.3 — Dezember 2026</div>
+        <div>· NEU: Supabase-Keepalive — schreibt einmal täglich einen lastSeen-Timestamp in die Datenbank</div>
+        <div>· Verhindert automatische Pausierung des Free-Tier-Projekts nach 7 Tagen Inaktivität</div>
+        <div>· Keepalive prüft alle 6 Stunden ob heute schon ein Ping gesendet wurde</div>
+        <div style="font-weight:500;color:var(--text);margin:10px 0 4px;">v1.95.2 — August 2026</div>
         <div>· BUGFIX KRITISCH: autoLoadFromCloud schrieb lastDate=Vortag direkt in localStorage → nächster App-Start erkannte falschen Tageswechsel → todayLog geleert</div>
         <div>· Fix: lastDate-Override-Block in autoLoadFromCloud komplett entfernt</div>
         <div>· Fix: saveState() setzt lastDate jetzt immer einfach auf getFitMoleDay() — keine komplexe Bedingungslogik mehr</div>
@@ -2347,6 +2351,37 @@ async function init() {
       autoLoadFromCloud();
     }
   }, 30000);
+
+  // Supabase Keepalive: einmal täglich einen Schreibvorgang erzwingen
+  // damit das Free-Tier-Projekt nicht nach 7 Tagen Inaktivität pausiert wird
+  scheduleSupabaseKeepalive();
+}
+
+function scheduleSupabaseKeepalive() {
+  const KEEPALIVE_KEY = 'fitmole_keepalive_last';
+  const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+  async function doKeepalive() {
+    try {
+      const lastStr = localStorage.getItem(KEEPALIVE_KEY);
+      const last = lastStr ? parseInt(lastStr) : 0;
+      if(Date.now() - last < ONE_DAY_MS) return; // Heute schon gemacht
+
+      // Minimales PATCH — nur lastSeen-Feld updaten
+      const resp = await sbFetch(`${SB_URL}/rest/v1/userdata?id=eq.${SB_ROW_ID}`, {
+        method: 'PATCH',
+        headers: { ...SB_HEADERS, 'Prefer': 'return=minimal' },
+        body: JSON.stringify({ last_seen: new Date().toISOString() })
+      });
+      if(resp.ok || resp.status === 204) {
+        localStorage.setItem(KEEPALIVE_KEY, Date.now().toString());
+      }
+    } catch(e) { /* ignorieren — kein Fehlerlog, kein State-Einfluss */ }
+  }
+
+  // Beim Start und dann alle 6 Stunden prüfen
+  doKeepalive();
+  setInterval(doKeepalive, 6 * 60 * 60 * 1000);
 }
 
 // ─── BACKLOG ──────────────────────────────────────────────────────────────────
